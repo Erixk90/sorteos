@@ -25,10 +25,17 @@ function card(title, inner) {
 }
 
 function tagGatillo(icono, x) {
+  if (!x.activo) return ` <span class="pill neutral">${icono} sin señal</span>`;
   return ` <span class="pill ${x.count3 ? 'hot' : x.best >= 2 ? 'cold' : ''}">${icono} ${x.best}/5</span>`;
 }
 
 function grupoGatillo(nombre, x) {
+  if (!x.activo) {
+    return `<div class="sig-grupo">
+      <h5>${nombre} <span class="muted">· sin señal</span></h5>
+      <p class="muted">No hubo gatillo este sorteo.</p>
+    </div>`;
+  }
   return `<div class="sig-grupo">
     <h5>${nombre} <span class="muted">· mejor ${x.best}/5${x.count3 ? ` · ${x.count3}×≥3` : ''}</span></h5>
     <table>
@@ -43,17 +50,21 @@ function grupoGatillo(nombre, x) {
 function gatillosTable(g) {
   const gs = [g.gatillos.pendulo, g.gatillos.indicadores, g.gatillos.combinado];
   const head = gs
-    .map((gt) => `<th>${gt.icono} ${esc(gt.nombre)}<br><span class="muted">objetivo ${gt.target}</span></th>`)
+    .map((gt) => `<th>${gt.icono} ${esc(gt.nombre)}<br><span class="muted">${gt.activo ? `objetivo ${gt.target}` : 'sin señal'}</span></th>`)
     .join('');
-  const maxN = Math.max(...gs.map((gt) => gt.combos.length));
+  const activos = gs.filter((gt) => gt.activo && gt.combos.length);
+  const maxN = activos.length ? Math.max(...activos.map((gt) => gt.combos.length)) : 0;
   let body = '';
   for (let i = 0; i < maxN; i++) {
     body += `<tr><td class="num">${i + 1}</td>`;
     for (const gt of gs) {
-      const c = gt.combos[i];
-      body += `<td>${c ? balls(c.nums, {}) : '—'}</td>`;
+      const c = gt.activo ? gt.combos[i] : null;
+      body += `<td>${c ? balls(c.nums, {}) : '<span class="muted">—</span>'}</td>`;
     }
     body += '</tr>';
+  }
+  if (!maxN) {
+    body = '<tr><td colspan="4" class="muted">Ningún gatillo tiene señal para el próximo sorteo: no hay recomendación.</td></tr>';
   }
   const explain = gs
     .map((gt) => `<div><b>${gt.icono} ${esc(gt.nombre)}</b><p class="muted">${esc(gt.explicacion)}</p></div>`)
@@ -63,6 +74,20 @@ function gatillosTable(g) {
       <tbody>${body}</tbody>
     </table></div>
     <div class="grid grid-3" style="margin-top:12px">${explain}</div>`;
+}
+
+function resumenSeguimiento(seg) {
+  const iconos = { pendulo: '⚖️', indicadores: '📈', combinado: '🎯' };
+  const senal = seg.resumen
+    .map((r) => `${iconos[r.clave]} ${r.activos}/${seg.sorteos} (${r.pctActivos}%)`)
+    .join(' · ');
+  const prom = seg.resumen
+    .map((r) => `${iconos[r.clave]} ${r.promBest == null ? '—' : `${r.promBest}/5`}`)
+    .join(' · ');
+  const con2 = seg.resumen.map((r) => `${iconos[r.clave]} ${r.sorteosCon2}`).join(' · ');
+  const con3 = seg.resumen.map((r) => `${iconos[r.clave]} ${r.sorteosCon3}`).join(' · ');
+  return `<p class="muted" style="margin-top:8px">Sorteos con señal (de ${seg.sorteos}): ${senal}.</p>
+    <p class="muted">Cuando hubo señal: promedio del mejor acierto de las 2 → ${prom}. Sorteos con ≥2 aciertos en alguna de las 2 → ${con2}. Con ≥3 → ${con3}.</p>`;
 }
 
 function patternsCard(g) {
@@ -96,7 +121,7 @@ function renderGame(g, name) {
   const html = `
   <div class="card destacado">
     <h3>🎯 Recomendaciones — comparación de los 3 gatillos</h3>
-    <p class="muted">Cada columna es un gatillo con su propia lógica y su suma objetivo. Compara las 3 listas (15 combinaciones cada una) y elige cuál jugar.</p>
+    <p class="muted">Cada columna es un gatillo con su propia lógica y su suma objetivo. Solo se muestra recomendación cuando el gatillo tiene señal (máx. 2 combinaciones por gatillo); si no, verás «sin señal».</p>
     ${gatillosTable(g)}
   </div>
 
@@ -189,7 +214,7 @@ function renderGame(g, name) {
   </div>
 
   ${g.seguimiento ? card('Seguimiento · qué recomendó cada gatillo en cada sorteo (walk-forward)', `
-    <p class="muted">Para cada uno de los últimos ${g.seguimiento.sorteos} sorteos se calcularon los 3 gatillos <b>solo con los datos previos</b>. Haz clic en un sorteo para ver la <b>lista completa</b> de lo recomendado ese día y los aciertos (verde = dio 2+).</p>
+    <p class="muted">Para cada uno de los últimos ${g.seguimiento.sorteos} sorteos se calcularon los 3 gatillos <b>solo con los datos previos</b>. Cada gatillo muestra hasta 2 combinaciones <b>solo si tuvo señal</b> (verde = dio 2+ aciertos). Haz clic en un sorteo para ver el detalle.</p>
     <div class="sig-lista">
       ${g.seguimiento.filas.map((f) => `
         <details class="sig-item">
@@ -204,7 +229,7 @@ function renderGame(g, name) {
           </div>
         </details>`).join('')}
     </div>
-    <p class="muted" style="margin-top:8px">Promedio de mejor acierto (${g.seguimiento.sorteos} sorteos): ⚖️ ${g.seguimiento.resumen[0].promBest}/5 · 📈 ${g.seguimiento.resumen[1].promBest}/5 · 🎯 ${g.seguimiento.resumen[2].promBest}/5. Sorteos con ≥3 aciertos: ⚖️ ${g.seguimiento.resumen[0].sorteosCon3} · 📈 ${g.seguimiento.resumen[1].sorteosCon3} · 🎯 ${g.seguimiento.resumen[2].sorteosCon3}.</p>
+    ${resumenSeguimiento(g.seguimiento)}
     <p class="muted">Arriba, en «Recomendaciones — 3 gatillos», está el cálculo actualizado para el próximo sorteo.</p>
   `) : ''}
   `;

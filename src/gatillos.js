@@ -6,24 +6,35 @@ import { isPaired, isSmall } from './loader.js';
 // ============================================================================
 // gatillos.js — Tres "gatillos" independientes que producen combinaciones:
 //   1) PÉNDULO      → usa la distribución de sumas (P10/P90 + dirección).
-//   2) INDICADORES  → usa velas + osciladores de trading sobre la serie de sumas.
-//   3) COMBINADO    → mezcla péndulo + indicadores.
-// Cada gatillo rankea combinaciones por cercanía a su "suma objetivo" y devuelve
-// las 15 más fuertes, para poder compararlas.
+//                     Solo gatilla si la última suma está FUERA de la banda
+//                     P10–P90 (extremo alto → baja, extremo bajo → sube).
+//   2) INDICADORES  → usa velas + osciladores de trading sobre la serie de
+//                     sumas. Solo gatilla si |balance de votos| >= 2.
+//   3) COMBINADO    → mezcla péndulo + indicadores. Solo gatilla si AMBOS
+//                     tienen señal y coinciden en dirección.
+// Si un gatillo no tiene señal devuelve activo=false y combos vacíos.
+// Cada gatillo activo devuelve como máximo 2 combinaciones: la mejor por score
+// y una segunda diversa (comparte como máximo 1 número con la primera).
 // ============================================================================
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
+export const MAX_COMBOS_POR_GATILLO = 2;
+export const MIN_IND_NET = 2; // |balance de votos| mínimo para gatillar indicadores
+
 function targetPendulo(dist) {
-  let dir = 0;
-  if (dist.last > dist.p90) dir = -1;      // suma alta → tiende a bajar
-  else if (dist.last < dist.p10) dir = 1;  // suma baja → tiende a subir
+  const dir = dist.last > dist.p90 ? -1 : dist.last < dist.p10 ? 1 : 0;
+  if (dir === 0) {
+    return {
+      dir,
+      target: null,
+      explicacion: `La última suma (${dist.last}) está en banda normal (P10–P90: ${dist.p10}–${dist.p90}): el péndulo no tiene señal.`,
+    };
+  }
   const target = dist.mean + dir * 0.25 * dist.std;
   const explicacion = dir === -1
     ? `La última suma (${dist.last}) > P90 (${dist.p90}): el péndulo apunta a BAJAR hacia la media.`
-    : dir === 1
-      ? `La última suma (${dist.last}) < P10 (${dist.p10}): el péndulo apunta a SUBIR hacia la media.`
-      : `La última suma (${dist.last}) está en banda normal: el péndulo apunta a la media.`;
+    : `La última suma (${dist.last}) < P10 (${dist.p10}): el péndulo apunta a SUBIR hacia la media.`;
   return { dir, target, explicacion };
 }
 
@@ -51,20 +62,27 @@ function analizarIndicadores(sums) {
   }
 
   const net = votos.reduce((a, v) => a + v.voto, 0);
-  const dir = net > 0 ? 1 : net < 0 ? -1 : 0;
-  const target = sums[sums.length - 1] + net * 0.15 * (ind.atr || 30);
-  const explicacion = votos.length
+  const activo = Math.abs(net) >= MIN_IND_NET;
+  const dir = activo ? Math.sign(net) : 0;
+  const target = activo ? sums[sums.length - 1] + net * 0.15 * (ind.atr || 30) : null;
+  const base = votos.length
     ? `Señales: ${votos.map((v) => `${v.nombre} ${v.voto > 0 ? '↑' : '↓'}`).join(' · ')}. Balance ${net > 0 ? '+' : ''}${net}.`
     : 'Sin señales claras de los indicadores (mercado lateral).';
-  return { dir, target, net, votos, explicacion, ind };
+  const explicacion = activo
+    ? base
+    : `${base} Sin señal: se requiere |balance| ≥ ${MIN_IND_NET}.`;
+  return { dir, target, net, votos, activo, explicacion, ind };
 }
 
-/** Genera las 15 combinaciones más fuertes para una suma objetivo. */
-function combosParaTarget(state, target, poolN = 16) {
+/**
+ * Devuelve como máximo 2 combinaciones para una suma objetivo:
+ * la mejor por score y una segunda diversa (≤1 número en común con la primera).
+ */
+export function combosParaTarget(state, target, max = MAX_COMBOS_POR_GATILLO) {
   const cfg = state.game.cfg;
   const d = state.collective.distribution;
   const { rated } = scoreNumbers(state);
-  const pool = rated.slice(0, poolN);
+  const pool = rated.slice(0, 16);
   const ratedSet = new Map(rated.map((x) => [x.num, x]));
   const t = clamp(target, d.min, d.max);
 
@@ -86,7 +104,15 @@ function combosParaTarget(state, target, poolN = 16) {
   });
 
   cands.sort((a, b) => b.s - a.s);
-  return cands.slice(0, 15);
+  const elegidos = [];
+  for (const c of cands) {
+    if (elegidos.length === 0) { elegidos.push(c); continue; }
+    // La 2.ª (y siguientes) debe ser diversa respecto a la 1.ª: máx. 1 número en común.
+    const compartidos = c.nums.filter((n) => elegidos[0].nums.includes(n)).length;
+    if (compartidos <= 1) elegidos.push(c);
+    if (elegidos.length >= max) break;
+  }
+  return elegidos;
 }
 
 export function analizarGatillos(state) {
@@ -95,21 +121,37 @@ export function analizarGatillos(state) {
 
   const pen = targetPendulo(d);
   const ind = analizarIndicadores(sums);
-  const combTarget = (pen.target + ind.target) / 2;
+  const penActivo = pen.dir !== 0;
+  const indActivo = ind.activo && ind.dir !== 0;
+  const combinadoActivo = penActivo && indActivo && pen.dir === ind.dir;
+  const combTarget = combinadoActivo ? (pen.target + ind.target) / 2 : null;
 
-  const mk = (nombre, icono, dir, target, explicacion) => ({
+  let combExplicacion;
+  if (combinadoActivo) {
+    combExplicacion = `Mezcla de ambos: objetivo ${combTarget.toFixed(0)} (péndulo ${pen.target.toFixed(0)} + indicadores ${ind.target.toFixed(0)}).`;
+  } else if (!penActivo && !indActivo) {
+    combExplicacion = 'Sin señal: ni el péndulo ni los indicadores tienen gatillo.';
+  } else if (!penActivo) {
+    combExplicacion = 'Sin señal: los indicadores tienen gatillo, pero el péndulo está en banda normal.';
+  } else if (!indActivo) {
+    combExplicacion = 'Sin señal: el péndulo tiene gatillo, pero los indicadores no alcanzan el balance mínimo.';
+  } else {
+    combExplicacion = `Sin señal: los gatillos se contradicen (péndulo apunta a ${pen.dir < 0 ? 'bajar' : 'subir'} e indicadores a ${ind.dir < 0 ? 'bajar' : 'subir'}).`;
+  }
+
+  const mk = (nombre, icono, activo, dir, target, explicacion) => ({
     nombre,
     icono,
+    activo,
     dir,
-    target: +target.toFixed(0),
+    target: activo && target != null ? +target.toFixed(0) : null,
     explicacion,
-    combos: combosParaTarget(state, target),
+    combos: activo ? combosParaTarget(state, target) : [],
   });
 
   return {
-    pendulo: mk('Gatillo 1 · Péndulo', '⚖️', pen.dir, pen.target, pen.explicacion),
-    indicadores: mk('Gatillo 2 · Indicadores de trading', '📈', ind.dir, ind.target, ind.explicacion),
-    combinado: mk('Gatillo 3 · Combinado (péndulo + indicadores)', '🎯', pen.dir + ind.dir, combTarget,
-      `Mezcla de ambos: objetivo ${((pen.target + ind.target) / 2).toFixed(0)} (péndulo ${pen.target.toFixed(0)} + indicadores ${ind.target.toFixed(0)}).`),
+    pendulo: mk('Gatillo 1 · Péndulo', '⚖️', penActivo, pen.dir, pen.target, pen.explicacion),
+    indicadores: mk('Gatillo 2 · Indicadores de trading', '📈', indActivo, ind.dir, ind.target, ind.explicacion),
+    combinado: mk('Gatillo 3 · Combinado (péndulo + indicadores)', '🎯', combinadoActivo, combinadoActivo ? pen.dir : 0, combTarget, combExplicacion),
   };
 }

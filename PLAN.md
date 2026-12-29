@@ -1,5 +1,17 @@
 # PLAN — Reorganización de la landing (Baloto · MiLoto)
 
+## Actualización · Recomendaciones con señal (2 por gatillo)
+
+- **Máx. 2 combinaciones por gatillo** (antes 15): la mejor por score + una segunda
+  diversa (comparte como máximo 1 número con la primera).
+- **Solo se recomienda si el gatillo tiene señal**; si no, se muestra «sin señal»:
+  - ⚖️ **Péndulo**: solo si la última suma está fuera de la banda P10–P90.
+  - 📈 **Indicadores**: solo si `|balance de votos| ≥ 2`.
+  - 🎯 **Combinado**: solo si Péndulo e Indicadores tienen señal y coinciden en dirección.
+- **Seguimiento** reevaluado con la nueva lógica: cuenta sorteos con señal, promedio
+  del mejor acierto de las 2 y sorteos con ≥2 / ≥3 aciertos.
+- Implementado en `src/gatillos.js`, `scripts/generate-web.js` y `web/app.js`.
+
 > Estado: **cambios aplicados en local, SIN deployar** (pendiente de tu OK).
 
 ## Objetivo

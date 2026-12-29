@@ -91,6 +91,7 @@ td.num { font-weight: 700; }
 .pill.hot { background: rgba(255,123,84,.18); color: var(--hot); }
 .pill.cold { background: rgba(88,166,255,.14); color: var(--cold); }
 .pill.farol { background: rgba(248,81,73,.16); color: var(--farol); }
+.pill.neutral { background: rgba(139,148,158,.14); color: var(--muted); }
 
 .combo { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 0; border-bottom: 1px dashed var(--border); }
 .combo:last-child { border-bottom: none; }

@@ -18,6 +18,9 @@ function buildSeguimiento(game, cfg, n = 10) {
   const draws = game.draws;
   const start = Math.max(1, draws.length - n);
   const evalGatillo = (gt, actual) => {
+    if (!gt.activo) {
+      return { activo: false, dir: 0, target: null, top: [], topHits: 0, best: 0, count2: 0, count3: 0, combos: [] };
+    }
     const combos = gt.combos.map((c) => {
       const h = hits(c.nums, actual);
       return { nums: c.nums, sum: c.sum, hits: h };
@@ -32,7 +35,7 @@ function buildSeguimiento(game, cfg, n = 10) {
     }
     const top = gt.combos[0]?.nums ?? [];
     const topHits = combos[0]?.hits ?? 0;
-    return { top, topHits, best, count2, count3, combos };
+    return { activo: true, dir: gt.dir, target: gt.target, top, topHits, best, count2, count3, combos };
   };
   const filas = [];
   for (let t = start; t < draws.length; t++) {
@@ -52,14 +55,18 @@ function buildSeguimiento(game, cfg, n = 10) {
   }
   filas.reverse();
   const resumen = ['pendulo', 'indicadores', 'combinado'].map((k) => {
-    const bests = filas.map((f) => f[k].best);
-    const con2 = filas.filter((f) => f[k].count2 > 0).length;
-    const con3 = filas.filter((f) => f[k].count3 > 0).length;
+    const conSenal = filas.filter((f) => f[k].activo);
+    const bests = conSenal.map((f) => f[k].best);
+    const con2 = conSenal.filter((f) => f[k].count2 > 0).length;
+    const con3 = conSenal.filter((f) => f[k].count3 > 0).length;
     return {
       clave: k,
-      promBest: +(bests.reduce((a, b) => a + b, 0) / bests.length).toFixed(2),
+      activos: conSenal.length,
+      pctActivos: filas.length ? +(100 * conSenal.length / filas.length).toFixed(0) : 0,
+      promBest: bests.length ? +(bests.reduce((a, b) => a + b, 0) / bests.length).toFixed(2) : null,
       sorteosCon2: con2,
       sorteosCon3: con3,
+      pctCon2: conSenal.length ? +(100 * con2 / conSenal.length).toFixed(0) : null,
     };
   });
   return { sorteos: filas.length, filas, resumen };
